@@ -1,0 +1,111 @@
+package dxmt
+
+import (
+	"bytes"
+	"context"
+	"database/sql"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/joscaz/aircache/internal/domain"
+	_ "modernc.org/sqlite"
+)
+
+func seedTestDB(t *testing.T, path, table string, rows []domain.ShaderEntry) {
+	t.Helper()
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatalf("open %s: %v", path, err)
+	}
+	defer db.Close()
+
+	if _, err := db.Exec("CREATE TABLE " + table + " (key BLOB PRIMARY KEY, value BLOB NOT NULL);"); err != nil {
+		t.Fatalf("create table: %v", err)
+	}
+	for _, r := range rows {
+		if _, err := db.Exec("INSERT INTO "+table+" (key, value) VALUES (?, ?);", r.Key, r.Value); err != nil {
+			t.Fatalf("insert row: %v", err)
+		}
+	}
+}
+
+func makeShader(seed byte) domain.ShaderEntry {
+	key := bytes.Repeat([]byte{seed}, domain.ExpectedKeyLen)
+	val := append([]byte("MTLB\x01\x00air64-apple-macosx15.0.0\x00"), seed)
+	return domain.ShaderEntry{Key: key, Value: val}
+}
+
+func TestInspectAndMerge(t *testing.T) {
+	ctx := context.Background()
+	tmp := t.TempDir()
+
+	db1 := filepath.Join(tmp, "p1", "shaders_320.db")
+	db2 := filepath.Join(tmp, "p2", "shaders_320.db")
+	out := filepath.Join(tmp, "merged", "shaders_320.db")
+
+	if err := writeTestFileDir(db1); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeTestFileDir(db2); err != nil {
+		t.Fatal(err)
+	}
+
+	s1 := makeShader(0x01)
+	s2 := makeShader(0x02)
+	s3 := makeShader(0x03)
+
+	seedTestDB(t, db1, "cache_26", []domain.ShaderEntry{s1, s2})
+	seedTestDB(t, db2, "cache_26", []domain.ShaderEntry{s2, s3})
+
+	rep, err := Inspect(ctx, db1)
+	if err != nil {
+		t.Fatalf("Inspect() error = %v", err)
+	}
+	if rep.TableName != "cache_26" || rep.ShaderCount != 2 || rep.InvalidCount != 0 {
+		t.Fatalf("unexpected inspect report: %+v", rep)
+	}
+
+	merged, err := Merge(ctx, []string{db1, db2}, out)
+	if err != nil {
+		t.Fatalf("Merge() error = %v", err)
+	}
+	if merged.ShaderCount != 3 {
+		t.Fatalf("merged ShaderCount = %d, want 3", merged.ShaderCount)
+	}
+	if merged.DuplicatesSkip != 1 {
+		t.Fatalf("merged DuplicatesSkip = %d, want 1", merged.DuplicatesSkip)
+	}
+	if merged.AIRTarget != "air64-apple-macosx15.0.0" {
+		t.Fatalf("merged AIRTarget = %q, want air64-apple-macosx15.0.0", merged.AIRTarget)
+	}
+
+	// Deterministic output check: merging in reverse order produces the exact same SHA-256.
+	outRev := filepath.Join(tmp, "merged_rev", "shaders_320.db")
+	mergedRev, err := Merge(ctx, []string{db2, db1}, outRev)
+	if err != nil {
+		t.Fatalf("Merge(reverse) error = %v", err)
+	}
+	if mergedRev.SHA256 != merged.SHA256 {
+		t.Fatalf("non-deterministic merge hash: forward=%s reverse=%s", merged.SHA256, mergedRev.SHA256)
+	}
+}
+
+func TestMergeRejectsCorruptedShader(t *testing.T) {
+	ctx := context.Background()
+	tmp := t.TempDir()
+	badDB := filepath.Join(tmp, "shaders_320.db")
+	outDB := filepath.Join(tmp, "out.db")
+
+	seedTestDB(t, badDB, "cache_26", []domain.ShaderEntry{
+		{Key: bytes.Repeat([]byte{0x01}, domain.ExpectedKeyLen), Value: []byte("POISON")},
+	})
+
+	if _, err := Merge(ctx, []string{badDB}, outDB); err == nil {
+		t.Fatal("expected error for non-MTLB shader, got nil")
+	}
+}
+
+func writeTestFileDir(path string) error {
+	return os.MkdirAll(filepath.Dir(path), 0o755)
+}

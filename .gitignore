@@ -1,0 +1,6 @@
+/aircache
+*.db
+*.db-wal
+*.db-shm
+*.db-lock
+.DS_Store

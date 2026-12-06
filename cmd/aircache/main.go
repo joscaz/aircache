@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/joscaz/aircache/internal/bench"
 	"github.com/joscaz/aircache/internal/discover"
 	"github.com/joscaz/aircache/internal/domain"
 	"github.com/joscaz/aircache/internal/dxmt"
@@ -41,6 +42,8 @@ func run(ctx context.Context, args []string) error {
 		return cmdApply(ctx, args[1:])
 	case "list":
 		return cmdList(args[1:])
+	case "bench":
+		return cmdBench(ctx, args[1:])
 	case "-h", "--help", "help":
 		printUsage()
 		return nil
@@ -322,6 +325,92 @@ func cmdList(args []string) error {
 	return nil
 }
 
+func cmdBench(ctx context.Context, args []string) error {
+	if len(args) == 0 {
+		return fmt.Errorf("usage: aircache bench <snapshot|compare> [flags]")
+	}
+
+	switch args[0] {
+	case "snapshot":
+		return cmdBenchSnapshot(ctx, args[1:])
+	case "compare":
+		return cmdBenchCompare(args[1:])
+	default:
+		return fmt.Errorf("unknown bench subcommand %q (expected snapshot or compare)", args[0])
+	}
+}
+
+func cmdBenchSnapshot(ctx context.Context, args []string) error {
+	fs := flag.NewFlagSet("bench snapshot", flag.ContinueOnError)
+	label := fs.String("label", "", "snapshot label (e.g. cold-before, cold-after, imported-after, warm-after)")
+	cacheDir := fs.String("cache-dir", "", "DXMT_SHADER_CACHE_PATH directory to inspect")
+	logPath := fs.String("log", "", "optional Wine/DXMT log file to scan for CacheWriter lock errors")
+	frameTimesPath := fs.String("frametimes", "", "optional CSV or Metal HUD frame-time log file")
+	outPath := fs.String("out", "", "optional output JSON file path (prints JSON to stdout if omitted)")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if *label == "" || *cacheDir == "" || fs.NArg() != 0 {
+		return fmt.Errorf("usage: aircache bench snapshot --label <name> --cache-dir <dir> [--log <wine.log>] [--frametimes <file>] [--out <file.json>]")
+	}
+
+	snap, err := bench.CaptureSnapshot(ctx, bench.SnapshotOptions{
+		Label:          *label,
+		CacheDir:       *cacheDir,
+		LogPath:        *logPath,
+		FrameTimesPath: *frameTimesPath,
+	})
+	if err != nil {
+		return err
+	}
+
+	if *outPath != "" {
+		if err := bench.SaveSnapshot(*outPath, snap); err != nil {
+			return err
+		}
+		fmt.Printf("Saved snapshot %q (%d shaders, WAL %d bytes, lock errors %d) -> %s\n",
+			snap.Label, snap.ShaderCount, snap.WALSizeBytes, snap.CacheWriterLockErrors, *outPath)
+		return nil
+	}
+
+	enc := json.NewEncoder(os.Stdout)
+	enc.SetIndent("", "  ")
+	return enc.Encode(snap)
+}
+
+func cmdBenchCompare(args []string) error {
+	fs := flag.NewFlagSet("bench compare", flag.ContinueOnError)
+	asJSON := fs.Bool("json", false, "output diff report as JSON")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if fs.NArg() != 2 {
+		return fmt.Errorf("usage: aircache bench compare [--json] <baseline.json> <candidate.json>")
+	}
+
+	baseline, err := bench.LoadSnapshot(fs.Arg(0))
+	if err != nil {
+		return err
+	}
+	candidate, err := bench.LoadSnapshot(fs.Arg(1))
+	if err != nil {
+		return err
+	}
+
+	report := bench.Compare(baseline, candidate)
+	if *asJSON {
+		data, err := bench.FormatJSON(report)
+		if err != nil {
+			return err
+		}
+		_, err = os.Stdout.Write(data)
+		return err
+	}
+
+	fmt.Print(bench.FormatMarkdown(report))
+	return nil
+}
+
 func openStore(override string) (*store.Store, error) {
 	if override != "" {
 		return store.New(override), nil
@@ -343,5 +432,7 @@ Usage:
   aircache merge   --game <id> <db1> <db2> [db3...]
   aircache apply   (--target <dir> | --bottle <name>) <game-or-hash>
   aircache list
+  aircache bench snapshot --label <name> --cache-dir <dir> [--log <wine.log>] [--frametimes <file>] [--out <file.json>]
+  aircache bench compare [--json] <baseline.json> <candidate.json>
 `)
 }

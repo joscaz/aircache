@@ -1,7 +1,9 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"database/sql"
 	"os"
 	"path/filepath"
 	"strings"
@@ -9,6 +11,7 @@ import (
 
 	"github.com/joscaz/aircache/internal/domain"
 	"github.com/joscaz/aircache/internal/store"
+	_ "modernc.org/sqlite"
 )
 
 func TestCmdApplyBottleFlags(t *testing.T) {
@@ -76,4 +79,46 @@ func TestCmdApplyBottleFlags(t *testing.T) {
 			t.Fatalf("run detect --json: %v", err)
 		}
 	})
+}
+
+func TestBenchCLIWorkflow(t *testing.T) {
+	ctx := context.Background()
+	tmp := t.TempDir()
+	cacheDir := filepath.Join(tmp, "cache")
+	if err := os.MkdirAll(cacheDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	dbPath := filepath.Join(cacheDir, "shaders_320.db")
+	db, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec("CREATE TABLE cache_26 (key BLOB PRIMARY KEY, value BLOB NOT NULL);"); err != nil {
+		db.Close()
+		t.Fatal(err)
+	}
+	key := bytes.Repeat([]byte{0x01}, domain.ExpectedKeyLen)
+	val := []byte("MTLB\x01\x00air64-apple-macosx15.0.0\x00x")
+	if _, err := db.Exec("INSERT INTO cache_26 (key, value) VALUES (?, ?);", key, val); err != nil {
+		db.Close()
+		t.Fatal(err)
+	}
+	db.Close()
+
+	beforeJSON := filepath.Join(tmp, "before.json")
+	afterJSON := filepath.Join(tmp, "after.json")
+
+	if err := run(ctx, []string{"bench", "snapshot", "--label", "imported-before", "--cache-dir", cacheDir, "--out", beforeJSON}); err != nil {
+		t.Fatalf("bench snapshot before error = %v", err)
+	}
+	if err := run(ctx, []string{"bench", "snapshot", "--label", "imported-after", "--cache-dir", cacheDir, "--out", afterJSON}); err != nil {
+		t.Fatalf("bench snapshot after error = %v", err)
+	}
+	if err := run(ctx, []string{"bench", "compare", beforeJSON, afterJSON}); err != nil {
+		t.Fatalf("bench compare markdown error = %v", err)
+	}
+	if err := run(ctx, []string{"bench", "compare", "--json", beforeJSON, afterJSON}); err != nil {
+		t.Fatalf("bench compare json error = %v", err)
+	}
 }

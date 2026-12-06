@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -103,6 +104,62 @@ func TestMergeRejectsCorruptedShader(t *testing.T) {
 
 	if _, err := Merge(ctx, []string{badDB}, outDB); err == nil {
 		t.Fatal("expected error for non-MTLB shader, got nil")
+	}
+}
+
+func TestMergeRejectsConflictsAndMismatchedTargets(t *testing.T) {
+	ctx := context.Background()
+	keyA := bytes.Repeat([]byte{0x0A}, domain.ExpectedKeyLen)
+	keyB := bytes.Repeat([]byte{0x0B}, domain.ExpectedKeyLen)
+
+	tests := []struct {
+		name    string
+		rows1   []domain.ShaderEntry
+		rows2   []domain.ShaderEntry
+		wantErr error
+	}{
+		{
+			name: "rejects conflicting value for identical key",
+			rows1: []domain.ShaderEntry{
+				{Key: keyA, Value: []byte("MTLB\x01air64-apple-macosx15.0.0\x00aaa")},
+			},
+			rows2: []domain.ShaderEntry{
+				{Key: keyA, Value: []byte("MTLB\x01air64-apple-macosx15.0.0\x00bbb")},
+			},
+			wantErr: domain.ErrConflictingShader,
+		},
+		{
+			name: "rejects incompatible Metal AIR targets",
+			rows1: []domain.ShaderEntry{
+				{Key: keyA, Value: []byte("MTLB\x01air64-apple-macosx15.0.0\x00aaa")},
+			},
+			rows2: []domain.ShaderEntry{
+				{Key: keyB, Value: []byte("MTLB\x01air64-apple-macosx26.0.0\x00bbb")},
+			},
+			wantErr: domain.ErrIncompatibleAIRTarget,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tmp := t.TempDir()
+			db1 := filepath.Join(tmp, "db1", "shaders_320.db")
+			db2 := filepath.Join(tmp, "db2", "shaders_320.db")
+			out := filepath.Join(tmp, "out", "shaders_320.db")
+			if err := writeTestFileDir(db1); err != nil {
+				t.Fatal(err)
+			}
+			if err := writeTestFileDir(db2); err != nil {
+				t.Fatal(err)
+			}
+			seedTestDB(t, db1, "cache_26", tt.rows1)
+			seedTestDB(t, db2, "cache_26", tt.rows2)
+
+			_, err := Merge(ctx, []string{db1, db2}, out)
+			if !errors.Is(err, tt.wantErr) {
+				t.Fatalf("Merge() error = %v, want %v", err, tt.wantErr)
+			}
+		})
 	}
 }
 

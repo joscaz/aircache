@@ -1,6 +1,7 @@
 package dxmt
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -114,9 +115,9 @@ func Merge(ctx context.Context, srcPaths []string, dstPath string) (MergeResult,
 
 	var (
 		tableName  string
+		airTarget  string
 		dbName     = filepath.Base(srcPaths[0])
 		merged     = make(map[string][]byte)
-		targetFreq = make(map[string]int)
 		totalInput int
 	)
 
@@ -157,12 +158,28 @@ func Merge(ctx context.Context, srcPaths []string, dstPath string) (MergeResult,
 				return MergeResult{}, fmt.Errorf("invalid shader in %s: %w", srcPath, err)
 			}
 			totalInput++
+			rowTarget := domain.ExtractAIRTarget(entry.Value)
+			if airTarget == "" {
+				airTarget = rowTarget
+			} else if rowTarget != airTarget {
+				rows.Close()
+				db.Close()
+				return MergeResult{}, fmt.Errorf("%w in %s: got %q, expected %q",
+					domain.ErrIncompatibleAIRTarget, srcPath, rowTarget, airTarget)
+			}
+
 			k := string(entry.Key)
-			if _, exists := merged[k]; !exists {
+			if existing, exists := merged[k]; exists {
+				if !bytes.Equal(existing, entry.Value) {
+					rows.Close()
+					db.Close()
+					return MergeResult{}, fmt.Errorf("%w for key %s in %s",
+						domain.ErrConflictingShader, hex.EncodeToString(entry.Key[:8]), srcPath)
+				}
+			} else {
 				valCopy := make([]byte, len(entry.Value))
 				copy(valCopy, entry.Value)
 				merged[k] = valCopy
-				targetFreq[domain.ExtractAIRTarget(valCopy)]++
 			}
 		}
 		if err := rows.Err(); err != nil {
@@ -195,7 +212,7 @@ func Merge(ctx context.Context, srcPaths []string, dstPath string) (MergeResult,
 		ExportResult: ExportResult{
 			DBName:      dbName,
 			TableName:   tableName,
-			AIRTarget:   dominantTarget(targetFreq),
+			AIRTarget:   airTarget,
 			ShaderCount: len(merged),
 			SizeBytes:   info.Size(),
 			SHA256:      hash,
@@ -318,19 +335,4 @@ func writeCleanDB(ctx context.Context, dstPath, tableName string, entries map[st
 		return fmt.Errorf("vacuum: %w", err)
 	}
 	return nil
-}
-
-func dominantTarget(freq map[string]int) string {
-	var best string
-	var bestCount int
-	for t, c := range freq {
-		if c > bestCount || (c == bestCount && t < best) {
-			best = t
-			bestCount = c
-		}
-	}
-	if best == "" {
-		return "unknown"
-	}
-	return best
 }

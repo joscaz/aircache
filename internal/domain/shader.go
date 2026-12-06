@@ -23,10 +23,12 @@ const (
 var MTLBMagic = []byte{'M', 'T', 'L', 'B'}
 
 var (
-	ErrInvalidKeyLength = errors.New("invalid shader key length")
-	ErrInvalidMTLBMagic = errors.New("invalid Metal library magic header")
-	ErrInvalidGameID    = errors.New("invalid game id")
-	ErrInvalidTableName = errors.New("invalid dxmt cache table name")
+	ErrInvalidKeyLength      = errors.New("invalid shader key length")
+	ErrInvalidMTLBMagic      = errors.New("invalid Metal library magic header")
+	ErrInvalidGameID         = errors.New("invalid game id")
+	ErrInvalidTableName      = errors.New("invalid dxmt cache table name")
+	ErrConflictingShader     = errors.New("conflicting shader value for identical key")
+	ErrIncompatibleAIRTarget = errors.New("incompatible Metal AIR target")
 )
 
 var (

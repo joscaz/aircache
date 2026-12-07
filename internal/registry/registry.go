@@ -174,7 +174,7 @@ func (c *Client) Pull(ctx context.Context, ref string, st *store.Store) (PullRes
 		Version:     domain.ManifestVersion,
 		GameID:      remote.GameID,
 		Backend:     domain.BackendDXMT,
-		DBName:      exported.DBName,
+		DBName:      dbName,
 		TableName:   exported.TableName,
 		AIRTarget:   exported.AIRTarget,
 		ShaderCount: exported.ShaderCount,

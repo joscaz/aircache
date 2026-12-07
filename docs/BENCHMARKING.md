@@ -93,3 +93,17 @@ aircache bench compare imported-after.json warm-after.json
 - `wal_bytes_written == 0`
 - `cache_writer_lock_errors == 0` (zero `[CacheWriter] Failed to insert: database is locked` lines)
 - The database `sha256` digest is byte-for-byte unchanged
+
+## Recorded Results
+
+### Unigine Heaven 4.0 (DX11, High, 1728×1117 Windowed)
+
+- **Hardware / OS:** Apple M5 Pro (24 GB), macOS 26.4.1 (`25E253`)
+- **Stack:** Sikarugir (`wine sikarugir 11.0`), DXMT `v0.80-244-g7c8dee1` (`shaders_320.db` / `cache_26`, `air64-apple-macosx15.0.0`)
+- **Scope note:** This baseline pass verified Stage 1 shader compilation, WAL writes, lock errors, and DB digests (Stage 2 Metal driver cache under `$TMPDIR/../C/org.winehq.wine/com.apple.metal` was wiped before Run 1 and Run 2). Frame-time CSV / FPS cards were not recorded in this pass and remain to be measured in a follow-up benchmark.
+
+| Run | Stage 1 (DXMT AIR) | Stage 2 (Metal Driver) | Shaders Compiled | DB Size Delta | WAL Written | Lock Errors |
+|---|---|---|---:|---:|---:|---:|
+| 1. Cold | Empty | Wiped | +153 (`0 → 153`) | +1,232,896 B | 0 B | 0 |
+| 2. Imported (`aircache`) | Pre-seeded (`153`) | Wiped | +0 (`153 → 153`) | +0 B | 0 B | 0 |
+| 3. Warm Local | Warm (`153`) | Warm | +0 (`153 → 153`) | +0 B | 0 B | 0 |

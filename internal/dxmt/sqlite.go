@@ -334,5 +334,15 @@ func writeCleanDB(ctx context.Context, dstPath, tableName string, entries map[st
 	if _, err := db.ExecContext(ctx, "VACUUM;"); err != nil {
 		return fmt.Errorf("vacuum: %w", err)
 	}
+	// Match DXMT's runtime journal mode (WAL) so opening an imported DB does not
+	// rewrite SQLite header bytes 18-19 from DELETE (0x01) to WAL (0x02).
+	if _, err := db.ExecContext(ctx, "PRAGMA journal_mode = WAL; PRAGMA wal_checkpoint(TRUNCATE);"); err != nil {
+		return fmt.Errorf("set wal journal mode: %w", err)
+	}
+	if err := db.Close(); err != nil {
+		return fmt.Errorf("close %s: %w", dstPath, err)
+	}
+	_ = os.Remove(dstPath + "-wal")
+	_ = os.Remove(dstPath + "-shm")
 	return nil
 }

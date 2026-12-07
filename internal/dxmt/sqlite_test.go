@@ -90,6 +90,20 @@ func TestInspectAndMerge(t *testing.T) {
 	if mergedRev.SHA256 != merged.SHA256 {
 		t.Fatalf("non-deterministic merge hash: forward=%s reverse=%s", merged.SHA256, mergedRev.SHA256)
 	}
+
+	// Verify exported DB uses WAL header bytes (0x02, 0x02 at offsets 18-19) with no leftover sidecars.
+	header, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatalf("read exported db: %v", err)
+	}
+	if len(header) < 20 || header[18] != 2 || header[19] != 2 {
+		t.Fatalf("expected SQLite WAL header bytes [2, 2], got [%d, %d]", header[18], header[19])
+	}
+	for _, suffix := range []string{"-wal", "-shm"} {
+		if _, err := os.Stat(out + suffix); !os.IsNotExist(err) {
+			t.Fatalf("expected no leftover %s sidecar after clean export", suffix)
+		}
+	}
 }
 
 func TestMergeRejectsCorruptedShader(t *testing.T) {

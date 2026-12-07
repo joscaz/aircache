@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/joscaz/aircache/internal/discover"
 	"github.com/joscaz/aircache/internal/domain"
 	"github.com/joscaz/aircache/internal/dxmt"
 	"github.com/joscaz/aircache/internal/store"
@@ -28,6 +29,8 @@ func run(ctx context.Context, args []string) error {
 	}
 
 	switch args[0] {
+	case "detect":
+		return cmdDetect(args[1:])
 	case "inspect":
 		return cmdInspect(ctx, args[1:])
 	case "capture":
@@ -45,6 +48,70 @@ func run(ctx context.Context, args []string) error {
 		printUsage()
 		return fmt.Errorf("unknown command %q", args[0])
 	}
+}
+
+func cmdDetect(args []string) error {
+	fs := flag.NewFlagSet("detect", flag.ContinueOnError)
+	asJSON := fs.Bool("json", false, "output discovered bottles as JSON")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if fs.NArg() != 0 {
+		return fmt.Errorf("usage: aircache detect [--json]")
+	}
+
+	scanner, err := discover.DefaultScanner()
+	if err != nil {
+		return err
+	}
+
+	bottles, err := scanner.Scan()
+	if err != nil {
+		return err
+	}
+
+	if *asJSON {
+		if bottles == nil {
+			bottles = []discover.Bottle{}
+		}
+		enc := json.NewEncoder(os.Stdout)
+		enc.SetIndent("", "  ")
+		return enc.Encode(bottles)
+	}
+
+	if len(bottles) == 0 {
+		fmt.Println("No Sikarugir, CrossOver, or Heroic bottles detected.")
+		loose, looseErr := scanner.ScanLooseCaches()
+		if looseErr == nil && len(loose) > 0 {
+			fmt.Println("Loose DXMT caches:")
+			for _, p := range loose {
+				fmt.Printf("  %s\n", p)
+			}
+		}
+		return nil
+	}
+
+	for i, b := range bottles {
+		if i > 0 {
+			fmt.Println()
+		}
+		fmt.Printf("%s (%s)\n", b.Name, b.Launcher)
+		fmt.Printf("  Root:            %s\n", b.RootPath)
+		fmt.Printf("  Prefix:          %s\n", b.PrefixPath)
+		if b.DXMTVersion != "" {
+			fmt.Printf("  DXMT:            %s\n", b.DXMTVersion)
+		}
+		fmt.Printf("  Suggested cache: %s\n", b.SuggestedCacheDir)
+		if len(b.CacheFiles) == 0 {
+			fmt.Printf("  Cache files:     (none)\n")
+		} else {
+			fmt.Printf("  Cache files:\n")
+			for _, f := range b.CacheFiles {
+				fmt.Printf("    %s\n", f)
+			}
+		}
+	}
+	return nil
 }
 
 func cmdInspect(ctx context.Context, args []string) error {
@@ -186,13 +253,30 @@ func cmdMerge(ctx context.Context, args []string) error {
 
 func cmdApply(_ context.Context, args []string) error {
 	fs := flag.NewFlagSet("apply", flag.ContinueOnError)
-	targetDir := fs.String("target", "", "target DXMT_SHADER_CACHE_PATH directory")
+	targetDir := fs.String("target", "", "target DXMT_SHADER_CACHE_PATH directory (mutually exclusive with --bottle)")
+	bottleName := fs.String("bottle", "", "detected bottle name to resolve target cache directory (mutually exclusive with --target)")
 	storeRoot := fs.String("store", "", "override local store root (default ~/.local/share/aircache)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	if *targetDir == "" || fs.NArg() != 1 {
-		return fmt.Errorf("usage: aircache apply --target <dir> <game-or-hash>")
+	if *targetDir != "" && *bottleName != "" {
+		return fmt.Errorf("--target and --bottle are mutually exclusive")
+	}
+	if (*targetDir == "" && *bottleName == "") || fs.NArg() != 1 {
+		return fmt.Errorf("usage: aircache apply (--target <dir> | --bottle <name>) <game-or-hash>")
+	}
+
+	resolvedTarget := *targetDir
+	if *bottleName != "" {
+		scanner, err := discover.DefaultScanner()
+		if err != nil {
+			return err
+		}
+		bottle, err := scanner.FindByName(*bottleName)
+		if err != nil {
+			return err
+		}
+		resolvedTarget = bottle.SuggestedCacheDir
 	}
 
 	st, err := openStore(*storeRoot)
@@ -200,7 +284,7 @@ func cmdApply(_ context.Context, args []string) error {
 		return err
 	}
 
-	entry, installedPath, err := st.Apply(fs.Arg(0), *targetDir)
+	entry, installedPath, err := st.Apply(fs.Arg(0), resolvedTarget)
 	if err != nil {
 		return err
 	}
@@ -253,10 +337,11 @@ func printUsage() {
 	fmt.Print(`aircache - Portable, content-addressed Metal AIR shader cache manager for macOS (DXMT)
 
 Usage:
+  aircache detect  [--json]
   aircache inspect [--json] <path/to/shaders.db>
   aircache capture --game <id> <path/to/shaders.db>
   aircache merge   --game <id> <db1> <db2> [db3...]
-  aircache apply   --target <dir> <game-or-hash>
+  aircache apply   (--target <dir> | --bottle <name>) <game-or-hash>
   aircache list
 `)
 }

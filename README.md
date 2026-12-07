@@ -31,8 +31,16 @@ go build -o aircache ./cmd/aircache
 # Safely merge caches (fails on conflicting values or mismatched AIR targets)
 ./aircache merge --game unigine-heaven run1/shaders_320.db run2/shaders_320.db
 
-# Atomically apply a pre-warmed cache into a game's DXMT_SHADER_CACHE_PATH
+# Auto-detect Sikarugir, CrossOver, and Heroic bottles
+./aircache detect
+
+# Atomically apply a pre-warmed cache into a game's DXMT_SHADER_CACHE_PATH or detected bottle
 ./aircache apply --target /path/to/game/cache unigine-heaven
+./aircache apply --bottle SpikaA unigine-heaven
+
+# Push/pull against a static HTTP(S) or local directory binary cache (R2, S3, GitHub Pages, etc.)
+./aircache push --registry https://cache.example.com unigine-heaven
+./aircache pull --registry https://cache.example.com --bottle SpikaA unigine-heaven
 
 # List stored game caches
 ./aircache list

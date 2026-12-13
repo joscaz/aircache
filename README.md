@@ -2,38 +2,56 @@
 
 Content-addressed Metal AIR shader cache manager for Windows DX10/DX11 games running on macOS via **DXMT**.
 
-## Why
+DXMT translates DirectX 10/11 shaders (DXBC) into Apple Metal AIR bitcode (`MTLB`, `air64-apple-macosx*`) and stores them in SQLite (`shaders_<ver>.db` → `cache_<ver>(key BLOB PRIMARY KEY, value BLOB NOT NULL)`). `aircache` makes those caches inspectable, verifiable, safely mergeable, and reusable across clean installs.
 
-DXMT translates DirectX 10/11 shaders (DXBC) into Apple Metal AIR bitcode (`MTLB`, `air64-apple-macosx*`) and caches them in a SQLite database (`shaders_<ver>.db` → `cache_<ver>(key BLOB PRIMARY KEY, value BLOB NOT NULL)`).
+## Quick Start
 
-`aircache` makes those DXMT caches inspectable, verifiable, mergeable, and reusable across clean installs:
-
-- **Validated:** Enforces 40-byte keys, `MTLB` Metal library magic headers, matching `cache_<ver>` tables, and matching Metal AIR targets.
-- **Safe merging:** Rejects conflicting `(key → value)` pairs instead of silently overwriting or discarding differences.
-- **Immutable local store:** Stores vacuumed, deterministic SQLite caches by SHA-256 with atomic game pointers.
-
-## Current Status & Scope
-
-- **Verified:** Clean transplant of a captured `shaders_320.db` into an isolated `DXMT_SHADER_CACHE_PATH` on the same Apple Silicon machine (M5 Pro, macOS 26.4.1, DXMT v0.80) produces 100% cache hits with zero WAL writes.
-- **Not yet verified:** Cross-SoC portability (e.g., M1 → M5) and quantitative frame-time spike benchmarks comparing cold start vs. imported AIR cache vs. warm Metal pipeline state cache. Note that DXMT's SQLite cache stores translated Metal AIR bitcode (skipping DXBC → AIR compilation), not Apple's downstream `MTLRenderPipelineState` driver cache.
-
-## Usage
+Requires **Go 1.26+** (pure Go via `modernc.org/sqlite`, zero CGO).
 
 ```bash
 go build -o aircache ./cmd/aircache
 
-# Inspect a DXMT shader cache and validate every MTLB entry
-./aircache inspect /path/to/shaders_320.db
+# 1. Auto-detect Sikarugir, CrossOver, and Heroic bottles + DXMT caches
+./aircache detect
 
-# Capture and vacuum a cache into the immutable local store (~/.local/share/aircache)
+# 2. Capture and vacuum a DXMT cache into the immutable local store
 ./aircache capture --game unigine-heaven /path/to/shaders_320.db
 
-# Safely merge caches (fails on conflicting values or mismatched AIR targets)
-./aircache merge --game unigine-heaven run1/shaders_320.db run2/shaders_320.db
-
-# Atomically apply a pre-warmed cache into a game's DXMT_SHADER_CACHE_PATH
-./aircache apply --target /path/to/game/cache unigine-heaven
-
-# List stored game caches
-./aircache list
+# 3. Apply a stored cache to a detected bottle (or any --target directory)
+./aircache apply --bottle SpikaA unigine-heaven
 ```
+
+## Commands
+
+| Command | Purpose |
+|---|---|
+| `aircache detect [--json]` | Discover Sikarugir, CrossOver, and Heroic bottles, DXMT versions, and `shaders_*.db` files. |
+| `aircache inspect [--json] <db>` | Validate every shader entry (`40`-byte key + `MTLB` header), list Metal AIR targets, and print SHA-256. |
+| `aircache capture --game <id> <db>` | Validate, vacuum, export in SQLite WAL mode, and store immutably under `<store>/store/<sha256>/`. |
+| `aircache merge --game <id> <db1> <db2>...` | Deterministically merge multiple caches; fails on conflicting values for the same key or mismatched AIR targets. |
+| `aircache apply (--target <dir> \| --bottle <name>) <game-or-hash>` | Atomically install a stored cache into `DXMT_SHADER_CACHE_PATH` and clear stale `-wal`/`-shm`/`-lock` sidecars. |
+| `aircache list` | List all stored games, shader counts, AIR targets, and short hashes. |
+| `aircache bench snapshot --label <name> --cache-dir <dir> [--log <wine.log>] [--frametimes <file>] [--out <file.json>]` | Capture a before/after benchmark snapshot (shader count, DB/WAL sizes, `CacheWriter` lock errors, optional frame-time stats). |
+| `aircache bench compare [--json] <baseline.json> <candidate.json>` | Diff two snapshots and verify whether an imported cache achieved a 100% cache hit. |
+
+All store commands (`capture`, `merge`, `apply`, `list`) default to `~/.local/share/aircache` and can be overridden with `--store <dir>` or the `AIRCACHE_HOME` environment variable.
+
+## Storage & Safety Guarantees
+
+- **Strict validation:** Every shader row must have a 40-byte key and `MTLB` Metal library header.
+- **No silent merge conflicts:** `merge` rejects identical keys with differing `MTLB` bytes (`ErrConflictingShader`) and mismatched Metal AIR targets (`ErrIncompatibleAIRTarget`).
+- **Deterministic WAL exports:** Clean exports are sorted by key, vacuumed, and switched to SQLite `WAL` journal mode with no leftover sidecars—matching DXMT's runtime mode so imported DBs remain byte-for-byte unchanged on a 100% hit.
+- **Immutable local store:**
+  - `<store>/store/<sha256>/<db_name>` (`0444` read-only)
+  - `<store>/store/<sha256>/manifest.json` (`0444` read-only)
+  - `<store>/games/<game_id>` → atomic symlink to `../store/<sha256>`
+
+## Current Status & Benchmarks
+
+| Area | Status |
+|---|---|
+| Same-machine clean transplant (M5 Pro, macOS 26.4.1, DXMT `v0.80`) | **Verified** — 153/153 shaders loaded with 0 new shaders compiled and 0 B WAL written ([results](docs/BENCHMARKING.md#recorded-results)). |
+| Cross-SoC portability (e.g., M1 → M5) | **Not yet verified** — AIR bitcode is hardware-agnostic in format, but cross-chip testing is still pending. |
+| Frame-time / stutter reduction vs. Stage 2 Metal driver cache | **Not yet measured** — `aircache` skips Stage 1 (DXBC → Metal AIR), not Apple's downstream `MTLRenderPipelineState` driver cache. |
+
+See [docs/BENCHMARKING.md](docs/BENCHMARKING.md) for the 3-run methodology (**Cold** vs. **Imported** vs. **Warm Local**) and recorded results.

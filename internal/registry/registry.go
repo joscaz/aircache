@@ -31,9 +31,10 @@ const (
 )
 
 var (
-	ErrNotFound       = errors.New("cache entry not found in registry")
-	ErrDigestMismatch = errors.New("downloaded cache digest mismatch")
-	ErrUnsafeBlobPath = errors.New("unsafe blob path in registry index")
+	ErrNotFound          = errors.New("cache entry not found in registry")
+	ErrDigestMismatch    = errors.New("downloaded cache digest mismatch")
+	ErrUnsafeBlobPath    = errors.New("unsafe blob path in registry index")
+	ErrInsecureTokenHTTP = errors.New("refusing to send bearer token over cleartext HTTP")
 )
 
 // Index describes the static HTTP/file binary cache index (<base>/index.json).
@@ -63,6 +64,12 @@ func NewClient(baseURL, token string) (*Client, error) {
 		return nil, errors.New("registry URL or path is required")
 	}
 	trimmed = strings.TrimRight(trimmed, "/")
+	if token != "" && strings.HasPrefix(trimmed, "http://") {
+		u, err := url.Parse(trimmed)
+		if err != nil || !isLoopbackHost(u.Hostname()) {
+			return nil, fmt.Errorf("%w: %s (use https://)", ErrInsecureTokenHTTP, trimmed)
+		}
+	}
 	return &Client{
 		BaseURL: trimmed,
 		Token:   token,
@@ -133,8 +140,16 @@ func (c *Client) Pull(ctx context.Context, ref string, st *store.Store) (PullRes
 	if err := validateBlobPath(remote.BlobPath); err != nil {
 		return PullResult{}, err
 	}
-	if remote.SHA256 == "" {
-		return PullResult{}, errors.New("remote manifest missing sha256")
+	if err := domain.ValidateSHA256(remote.SHA256); err != nil {
+		return PullResult{}, fmt.Errorf("invalid remote sha256: %w", err)
+	}
+
+	dbName := remote.DBName
+	if dbName == "" {
+		dbName = path.Base(remote.BlobPath)
+	}
+	if err := domain.ValidateDBName(dbName); err != nil {
+		return PullResult{}, fmt.Errorf("invalid remote db_name: %w", err)
 	}
 
 	tmpDir, err := os.MkdirTemp("", "aircache-pull-*")
@@ -143,10 +158,6 @@ func (c *Client) Pull(ctx context.Context, ref string, st *store.Store) (PullRes
 	}
 	defer os.RemoveAll(tmpDir)
 
-	dbName := remote.DBName
-	if dbName == "" {
-		dbName = path.Base(remote.BlobPath)
-	}
 	rawPath := filepath.Join(tmpDir, "raw-"+dbName)
 	gotHash, err := c.downloadBlob(ctx, remote.BlobPath, rawPath)
 	if err != nil {
@@ -385,6 +396,10 @@ func (c *Client) applyAuth(req *http.Request) {
 	if c.Token != "" {
 		req.Header.Set("Authorization", "Bearer "+c.Token)
 	}
+}
+
+func isLoopbackHost(host string) bool {
+	return host == "localhost" || host == "127.0.0.1" || host == "::1"
 }
 
 func readLocalIndex(root string) (Index, error) {

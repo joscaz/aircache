@@ -181,3 +181,49 @@ func TestValidateBlobPath(t *testing.T) {
 		})
 	}
 }
+
+func TestPullRejectsUnsafeRemoteDBName(t *testing.T) {
+	ctx := context.Background()
+	tmp := t.TempDir()
+	regDir := filepath.Join(tmp, "registry")
+	dstStore := store.New(filepath.Join(tmp, "store-dst"))
+
+	if err := os.MkdirAll(regDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	maliciousIndex := `{
+  "version": 1,
+  "games": {
+    "evil-game": {
+      "game_id": "evil-game",
+      "db_name": "../../../../pwned.db",
+      "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      "blob_path": "blobs/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef/shaders_320.db"
+    }
+  }
+}`
+	if err := os.WriteFile(filepath.Join(regDir, "index.json"), []byte(maliciousIndex), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	client, err := NewClient(regDir, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = client.Pull(ctx, "evil-game", dstStore)
+	if !errors.Is(err, domain.ErrInvalidDBName) {
+		t.Fatalf("Pull(malicious db_name) = %v, want ErrInvalidDBName", err)
+	}
+}
+
+func TestNewClientRejectsTokenOverNonLoopbackHTTP(t *testing.T) {
+	if _, err := NewClient("http://cache.example.com", "secret"); !errors.Is(err, ErrInsecureTokenHTTP) {
+		t.Fatalf("NewClient(http+token) = %v, want ErrInsecureTokenHTTP", err)
+	}
+	if _, err := NewClient("https://cache.example.com", "secret"); err != nil {
+		t.Fatalf("NewClient(https+token) unexpected error: %v", err)
+	}
+	if _, err := NewClient("http://127.0.0.1:8080", "secret"); err != nil {
+		t.Fatalf("NewClient(loopback+token) unexpected error: %v", err)
+	}
+}

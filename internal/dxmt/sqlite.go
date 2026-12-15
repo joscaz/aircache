@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
@@ -269,14 +270,17 @@ func FileSHA256(path string) (string, error) {
 }
 
 func openReadOnly(path string) (*sql.DB, error) {
-	// Open in normal mode with read-only pragma so WAL files alongside the DB are still read cleanly.
-	db, err := sql.Open("sqlite", path)
+	if _, err := os.Stat(path); err != nil {
+		return nil, fmt.Errorf("stat %s: %w", path, err)
+	}
+	u := url.URL{
+		Scheme:   "file",
+		Path:     filepath.ToSlash(path),
+		RawQuery: "mode=ro",
+	}
+	db, err := sql.Open("sqlite", u.String())
 	if err != nil {
 		return nil, fmt.Errorf("sql.Open %s: %w", path, err)
-	}
-	if _, err := db.Exec("PRAGMA query_only = ON;"); err != nil {
-		db.Close()
-		return nil, fmt.Errorf("set query_only on %s: %w", path, err)
 	}
 	return db, nil
 }

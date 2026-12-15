@@ -57,11 +57,15 @@ func (s *Store) Put(cleanDBPath string, manifest domain.Manifest) (Entry, error)
 	if err := domain.ValidateGameID(manifest.GameID); err != nil {
 		return Entry{}, err
 	}
-	if manifest.SHA256 == "" {
-		return Entry{}, errors.New("manifest sha256 is required")
+	if err := domain.ValidateSHA256(manifest.SHA256); err != nil {
+		return Entry{}, err
 	}
+	manifest.SHA256 = strings.ToLower(manifest.SHA256)
 	if manifest.DBName == "" {
 		manifest.DBName = filepath.Base(cleanDBPath)
+	}
+	if err := domain.ValidateDBName(manifest.DBName); err != nil {
+		return Entry{}, err
 	}
 	if manifest.Version == 0 {
 		manifest.Version = domain.ManifestVersion
@@ -128,10 +132,17 @@ func (s *Store) Resolve(ref string) (Entry, error) {
 		return Entry{}, errors.New("cache reference is required")
 	}
 
-	// 1. Try game pointer symlink first.
-	gameLink := filepath.Join(s.gamesDir(), ref)
-	if target, err := filepath.EvalSymlinks(gameLink); err == nil {
-		return loadEntry(target)
+	// 1. Try game pointer symlink first (only if ref is a valid GameID to prevent path traversal).
+	if err := domain.ValidateGameID(ref); err == nil {
+		gameLink := filepath.Join(s.gamesDir(), ref)
+		if target, err := filepath.EvalSymlinks(gameLink); err == nil {
+			entry, err := loadEntry(target)
+			if err != nil {
+				return Entry{}, err
+			}
+			entry.Manifest.GameID = ref
+			return entry, nil
+		}
 	}
 
 	// 2. Try exact or unique prefix match in store/.
@@ -264,6 +275,9 @@ func loadEntry(dir string) (Entry, error) {
 	var m domain.Manifest
 	if err := json.Unmarshal(data, &m); err != nil {
 		return Entry{}, fmt.Errorf("parse manifest in %s: %w", dir, err)
+	}
+	if err := domain.ValidateDBName(m.DBName); err != nil {
+		return Entry{}, fmt.Errorf("invalid manifest db_name in %s: %w", dir, err)
 	}
 	dbPath := filepath.Join(dir, m.DBName)
 	if _, err := os.Stat(dbPath); err != nil {

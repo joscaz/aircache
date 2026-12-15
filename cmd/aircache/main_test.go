@@ -122,3 +122,44 @@ func TestBenchCLIWorkflow(t *testing.T) {
 		t.Fatalf("bench compare json error = %v", err)
 	}
 }
+
+func TestPushAndPullCLIWorkflow(t *testing.T) {
+	ctx := context.Background()
+	tmp := t.TempDir()
+
+	// Create a valid DXMT shader DB and capture it into srcStore.
+	rawDB := filepath.Join(tmp, "shaders_320.db")
+	db, err := sql.Open("sqlite", rawDB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec("CREATE TABLE cache_26 (key BLOB PRIMARY KEY, value BLOB NOT NULL);"); err != nil {
+		db.Close()
+		t.Fatal(err)
+	}
+	key := bytes.Repeat([]byte{0x07}, domain.ExpectedKeyLen)
+	val := []byte("MTLB\x01\x00air64-apple-macosx15.0.0\x00cli")
+	if _, err := db.Exec("INSERT INTO cache_26 (key, value) VALUES (?, ?);", key, val); err != nil {
+		db.Close()
+		t.Fatal(err)
+	}
+	db.Close()
+
+	srcStore := filepath.Join(tmp, "store-src")
+	dstStore := filepath.Join(tmp, "store-dst")
+	regDir := filepath.Join(tmp, "registry")
+	applyTarget := filepath.Join(tmp, "game-cache")
+
+	if err := run(ctx, []string{"capture", "--store", srcStore, "--game", "unigine-heaven", rawDB}); err != nil {
+		t.Fatalf("capture error = %v", err)
+	}
+	if err := run(ctx, []string{"push", "--store", srcStore, "--registry", regDir, "unigine-heaven"}); err != nil {
+		t.Fatalf("push error = %v", err)
+	}
+	if err := run(ctx, []string{"pull", "--store", dstStore, "--registry", regDir, "--target", applyTarget, "unigine-heaven"}); err != nil {
+		t.Fatalf("pull+apply error = %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(applyTarget, "shaders_320.db")); err != nil {
+		t.Fatalf("expected pulled+applied shaders_320.db: %v", err)
+	}
+}

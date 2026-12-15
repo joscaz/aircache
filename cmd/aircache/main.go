@@ -13,6 +13,7 @@ import (
 	"github.com/joscaz/aircache/internal/discover"
 	"github.com/joscaz/aircache/internal/domain"
 	"github.com/joscaz/aircache/internal/dxmt"
+	"github.com/joscaz/aircache/internal/registry"
 	"github.com/joscaz/aircache/internal/store"
 )
 
@@ -40,6 +41,10 @@ func run(ctx context.Context, args []string) error {
 		return cmdMerge(ctx, args[1:])
 	case "apply":
 		return cmdApply(ctx, args[1:])
+	case "pull":
+		return cmdPull(ctx, args[1:])
+	case "push":
+		return cmdPush(ctx, args[1:])
 	case "list":
 		return cmdList(args[1:])
 	case "bench":
@@ -297,6 +302,96 @@ func cmdApply(_ context.Context, args []string) error {
 	return nil
 }
 
+func cmdPull(ctx context.Context, args []string) error {
+	fs := flag.NewFlagSet("pull", flag.ContinueOnError)
+	regURL := fs.String("registry", os.Getenv("AIRCACHE_REGISTRY"), "registry HTTP(S) URL or local directory (or $AIRCACHE_REGISTRY)")
+	token := fs.String("token", os.Getenv("AIRCACHE_TOKEN"), "optional bearer token (or $AIRCACHE_TOKEN)")
+	targetDir := fs.String("target", "", "optional target DXMT_SHADER_CACHE_PATH to apply immediately (mutually exclusive with --bottle)")
+	bottleName := fs.String("bottle", "", "optional detected bottle name to apply immediately (mutually exclusive with --target)")
+	storeRoot := fs.String("store", "", "override local store root (default ~/.local/share/aircache)")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if *targetDir != "" && *bottleName != "" {
+		return fmt.Errorf("--target and --bottle are mutually exclusive")
+	}
+	if *regURL == "" || fs.NArg() != 1 {
+		return fmt.Errorf("usage: aircache pull --registry <url-or-dir> [--target <dir> | --bottle <name>] <game-or-hash>")
+	}
+
+	st, err := openStore(*storeRoot)
+	if err != nil {
+		return err
+	}
+	client, err := registry.NewClient(*regURL, *token)
+	if err != nil {
+		return err
+	}
+
+	res, err := client.Pull(ctx, fs.Arg(0), st)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("Pulled %s (%d shaders, %s)\n", res.Entry.Manifest.GameID, res.Entry.Manifest.ShaderCount, res.Entry.Manifest.AIRTarget)
+	fmt.Printf("SHA-256: %s\n", res.Entry.Manifest.SHA256)
+	fmt.Printf("Store:   %s\n", res.Entry.Dir)
+
+	resolvedTarget := *targetDir
+	if *bottleName != "" {
+		scanner, err := discover.DefaultScanner()
+		if err != nil {
+			return err
+		}
+		bottle, err := scanner.FindByName(*bottleName)
+		if err != nil {
+			return err
+		}
+		resolvedTarget = bottle.SuggestedCacheDir
+	}
+	if resolvedTarget != "" {
+		_, installedPath, err := st.Apply(res.Entry.Manifest.GameID, resolvedTarget)
+		if err != nil {
+			return err
+		}
+		fmt.Printf("Applied: %s\n", installedPath)
+	}
+	return nil
+}
+
+func cmdPush(ctx context.Context, args []string) error {
+	fs := flag.NewFlagSet("push", flag.ContinueOnError)
+	regURL := fs.String("registry", os.Getenv("AIRCACHE_REGISTRY"), "registry HTTP(S) URL or local directory (or $AIRCACHE_REGISTRY)")
+	token := fs.String("token", os.Getenv("AIRCACHE_TOKEN"), "optional bearer token (or $AIRCACHE_TOKEN)")
+	storeRoot := fs.String("store", "", "override local store root (default ~/.local/share/aircache)")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if *regURL == "" || fs.NArg() != 1 {
+		return fmt.Errorf("usage: aircache push --registry <url-or-dir> <game-or-hash>")
+	}
+
+	st, err := openStore(*storeRoot)
+	if err != nil {
+		return err
+	}
+	entry, err := st.Resolve(fs.Arg(0))
+	if err != nil {
+		return err
+	}
+	client, err := registry.NewClient(*regURL, *token)
+	if err != nil {
+		return err
+	}
+
+	pushed, err := client.Push(ctx, entry)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("Pushed %s (%d shaders, %s)\n", pushed.GameID, pushed.ShaderCount, pushed.SHA256[:12])
+	fmt.Printf("Remote:  %s/%s\n", client.BaseURL, pushed.BlobPath)
+	return nil
+}
+
 func cmdList(args []string) error {
 	fs := flag.NewFlagSet("list", flag.ContinueOnError)
 	storeRoot := fs.String("store", "", "override local store root (default ~/.local/share/aircache)")
@@ -431,6 +526,8 @@ Usage:
   aircache capture --game <id> <path/to/shaders.db>
   aircache merge   --game <id> <db1> <db2> [db3...]
   aircache apply   (--target <dir> | --bottle <name>) <game-or-hash>
+  aircache pull    --registry <url-or-dir> [--target <dir> | --bottle <name>] <game-or-hash>
+  aircache push    --registry <url-or-dir> <game-or-hash>
   aircache list
   aircache bench snapshot --label <name> --cache-dir <dir> [--log <wine.log>] [--frametimes <file>] [--out <file.json>]
   aircache bench compare [--json] <baseline.json> <candidate.json>

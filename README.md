@@ -38,13 +38,16 @@ All store commands (`capture`, `merge`, `apply`, `list`) default to `~/.local/sh
 
 ## Storage & Safety Guarantees
 
-- **Strict validation:** Every shader row must have a 40-byte key and `MTLB` Metal library header.
-- **No silent merge conflicts:** `merge` rejects identical keys with differing `MTLB` bytes (`ErrConflictingShader`) and mismatched Metal AIR targets (`ErrIncompatibleAIRTarget`).
-- **Deterministic WAL exports:** Clean exports are sorted by key, vacuumed, and switched to SQLite `WAL` journal mode with no leftover sidecars—matching DXMT's runtime mode so imported DBs remain byte-for-byte unchanged on a 100% hit.
-- **Immutable local store:**
-  - `<store>/store/<sha256>/<db_name>` (`0444` read-only)
-  - `<store>/store/<sha256>/manifest.json` (`0444` read-only)
-  - `<store>/games/<game_id>` → atomic symlink to `../store/<sha256>`
+# Auto-detect Sikarugir, CrossOver, and Heroic bottles
+./aircache detect
+
+# Atomically apply a pre-warmed cache into a game's DXMT_SHADER_CACHE_PATH or detected bottle
+./aircache apply --target /path/to/game/cache unigine-heaven
+./aircache apply --bottle SpikaA unigine-heaven
+
+# Push/pull against a static HTTP(S) or local directory binary cache (R2, S3, GitHub Pages, etc.)
+./aircache push --registry https://cache.example.com unigine-heaven
+./aircache pull --registry https://cache.example.com --bottle SpikaA unigine-heaven
 
 ## Current Status & Benchmarks
 

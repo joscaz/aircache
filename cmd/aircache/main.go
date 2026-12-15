@@ -297,7 +297,7 @@ func cmdApply(_ context.Context, args []string) error {
 		return err
 	}
 
-	fmt.Printf("Applied %s (%d shaders, %s)\n", entry.Manifest.GameID, entry.Manifest.ShaderCount, entry.Manifest.SHA256[:12])
+	fmt.Printf("Applied %s (%d shaders, %s)\n", entry.Manifest.GameID, entry.Manifest.ShaderCount, domain.ShortHash(entry.Manifest.SHA256))
 	fmt.Printf("Target: %s\n", installedPath)
 	return nil
 }
@@ -387,7 +387,7 @@ func cmdPush(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	fmt.Printf("Pushed %s (%d shaders, %s)\n", pushed.GameID, pushed.ShaderCount, pushed.SHA256[:12])
+	fmt.Printf("Pushed %s (%d shaders, %s)\n", pushed.GameID, pushed.ShaderCount, domain.ShortHash(pushed.SHA256))
 	fmt.Printf("Remote:  %s/%s\n", client.BaseURL, pushed.BlobPath)
 	return nil
 }
@@ -415,7 +415,7 @@ func cmdList(args []string) error {
 
 	for _, e := range entries {
 		fmt.Printf("%-24s  %5d shaders  %-24s  %s\n",
-			e.Manifest.GameID, e.Manifest.ShaderCount, e.Manifest.AIRTarget, e.Manifest.SHA256[:12])
+			e.Manifest.GameID, e.Manifest.ShaderCount, e.Manifest.AIRTarget, domain.ShortHash(e.Manifest.SHA256))
 	}
 	return nil
 }

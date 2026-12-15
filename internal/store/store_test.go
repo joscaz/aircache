@@ -1,6 +1,7 @@
 package store
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -79,5 +80,56 @@ func TestStorePutResolveAndApply(t *testing.T) {
 	}
 	if len(list) != 1 || list[0].Manifest.GameID != "unigine-heaven" {
 		t.Fatalf("unexpected List(): %+v", list)
+	}
+}
+
+func TestStoreRejectsUnsafeManifestFieldsAndPreservesAliasGameID(t *testing.T) {
+	tmp := t.TempDir()
+	st := New(filepath.Join(tmp, "aircache"))
+
+	srcDB := filepath.Join(tmp, "shaders_320.db")
+	if err := os.WriteFile(srcDB, []byte("MTLB-test"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	const validHash = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+
+	if _, err := st.Put(srcDB, domain.Manifest{
+		GameID: "game-a",
+		DBName: "../../escape.db",
+		SHA256: validHash,
+	}); !errors.Is(err, domain.ErrInvalidDBName) {
+		t.Fatalf("Put(traversal db_name) = %v, want ErrInvalidDBName", err)
+	}
+
+	if _, err := st.Put(srcDB, domain.Manifest{
+		GameID: "game-a",
+		DBName: "shaders_320.db",
+		SHA256: "../../escape",
+	}); !errors.Is(err, domain.ErrInvalidSHA256) {
+		t.Fatalf("Put(traversal sha256) = %v, want ErrInvalidSHA256", err)
+	}
+
+	// Two games sharing the same content hash should each resolve with their own GameID.
+	if _, err := st.Put(srcDB, domain.Manifest{
+		GameID: "game-a",
+		DBName: "shaders_320.db",
+		SHA256: validHash,
+	}); err != nil {
+		t.Fatalf("Put(game-a): %v", err)
+	}
+	if _, err := st.Put(srcDB, domain.Manifest{
+		GameID: "game-b",
+		DBName: "shaders_320.db",
+		SHA256: validHash,
+	}); err != nil {
+		t.Fatalf("Put(game-b): %v", err)
+	}
+	resolved, err := st.Resolve("game-b")
+	if err != nil {
+		t.Fatalf("Resolve(game-b): %v", err)
+	}
+	if resolved.Manifest.GameID != "game-b" {
+		t.Fatalf("Resolve(game-b) GameID = %q, want game-b", resolved.Manifest.GameID)
 	}
 }

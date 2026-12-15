@@ -177,6 +177,16 @@ func TestMergeRejectsConflictsAndMismatchedTargets(t *testing.T) {
 	}
 }
 
+func TestOpenReadOnlyDoesNotCreateMissingFile(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "does_not_exist.db")
+	if _, err := Inspect(context.Background(), missing); err == nil {
+		t.Fatal("expected error inspecting missing file, got nil")
+	}
+	if _, err := os.Stat(missing); !os.IsNotExist(err) {
+		t.Fatalf("Inspect created missing file %s", missing)
+	}
+}
+
 func writeTestFileDir(path string) error {
 	return os.MkdirAll(filepath.Dir(path), 0o755)
 }

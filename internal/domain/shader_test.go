@@ -94,3 +94,44 @@ func TestValidateGameID(t *testing.T) {
 		})
 	}
 }
+
+func TestValidateDBName(t *testing.T) {
+	tests := []struct {
+		name    string
+		dbName  string
+		wantErr bool
+	}{
+		{name: "valid dxmt db", dbName: "shaders_320.db", wantErr: false},
+		{name: "rejects path traversal", dbName: "../../evil.db", wantErr: true},
+		{name: "rejects slash", dbName: "sub/shaders.db", wantErr: true},
+		{name: "rejects non-db extension", dbName: "shaders.txt", wantErr: true},
+		{name: "rejects empty", dbName: "", wantErr: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := ValidateDBName(tt.dbName)
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("ValidateDBName(%q) error = %v, wantErr %v", tt.dbName, err, tt.wantErr)
+			}
+		})
+	}
+}
+
+func TestValidateSHA256AndShortHash(t *testing.T) {
+	valid := "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	if err := ValidateSHA256(valid); err != nil {
+		t.Fatalf("ValidateSHA256(valid) error = %v", err)
+	}
+	for _, bad := range []string{"", "short", "../../etc/passwd", valid[:63] + "z"} {
+		if err := ValidateSHA256(bad); !errors.Is(err, ErrInvalidSHA256) {
+			t.Fatalf("ValidateSHA256(%q) = %v, want ErrInvalidSHA256", bad, err)
+		}
+	}
+	if got := ShortHash("abc"); got != "abc" {
+		t.Fatalf("ShortHash(short) = %q, want abc", got)
+	}
+	if got := ShortHash(valid); got != valid[:12] {
+		t.Fatalf("ShortHash(valid) = %q, want %q", got, valid[:12])
+	}
+}

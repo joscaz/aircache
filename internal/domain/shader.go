@@ -27,6 +27,8 @@ var (
 	ErrInvalidMTLBMagic      = errors.New("invalid Metal library magic header")
 	ErrInvalidGameID         = errors.New("invalid game id")
 	ErrInvalidTableName      = errors.New("invalid dxmt cache table name")
+	ErrInvalidDBName         = errors.New("invalid dxmt database filename")
+	ErrInvalidSHA256         = errors.New("invalid sha256 hex digest")
 	ErrConflictingShader     = errors.New("conflicting shader value for identical key")
 	ErrIncompatibleAIRTarget = errors.New("incompatible Metal AIR target")
 )
@@ -35,6 +37,8 @@ var (
 	airTargetRe = regexp.MustCompile(`air64-apple-macosx[0-9]+(?:\.[0-9]+)*`)
 	gameIDRe    = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$`)
 	tableNameRe = regexp.MustCompile(`^cache_[0-9]+$`)
+	dbNameRe    = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}\.db$`)
+	sha256Re    = regexp.MustCompile(`^[0-9a-fA-F]{64}$`)
 )
 
 // ShaderEntry represents a single content-addressed shader row in a DXMT SQLite cache.
@@ -77,6 +81,30 @@ func ValidateTableName(name string) error {
 		return fmt.Errorf("%w: %q", ErrInvalidTableName, name)
 	}
 	return nil
+}
+
+// ValidateDBName ensures a database filename is a safe single-segment .db filename (no path traversal).
+func ValidateDBName(name string) error {
+	if !dbNameRe.MatchString(name) {
+		return fmt.Errorf("%w: %q", ErrInvalidDBName, name)
+	}
+	return nil
+}
+
+// ValidateSHA256 ensures a digest is a 64-character hex SHA-256 string (safe for store paths).
+func ValidateSHA256(digest string) error {
+	if !sha256Re.MatchString(digest) {
+		return fmt.Errorf("%w: %q", ErrInvalidSHA256, digest)
+	}
+	return nil
+}
+
+// ShortHash safely truncates a digest to 12 characters without panicking on short inputs.
+func ShortHash(digest string) string {
+	if len(digest) <= 12 {
+		return digest
+	}
+	return digest[:12]
 }
 
 // Manifest describes an immutable shader cache entry in the local store.
